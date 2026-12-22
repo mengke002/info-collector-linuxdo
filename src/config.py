@@ -1,7 +1,12 @@
 import os
+import re
+import json
+import logging
 import configparser
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 class Config:
     """
@@ -25,39 +30,227 @@ class Config:
     
     def _get_config_value(self, section: str, key: str, env_var: str, default_value: Any, value_type=str) -> Any:
         """
-        按优先级获取配置值：环境变量 > config.ini > 默认值
-        
-        Args:
-            section: config.ini中的section名称
-            key: config.ini中的key名称
-            env_var: 环境变量名称
-            default_value: 默认值
-            value_type: 值类型转换函数
-            
-        Returns:
-            配置值
+        按优先级获取配置值：环境变量(非空) > config.ini(非空) > 默认值
         """
         # 1. 优先检查环境变量
         env_value = os.getenv(env_var)
-        if env_value is not None:
+        if env_value is not None and env_value.strip() != '':
             try:
-                return value_type(env_value)
+                return value_type(env_value.strip()) if value_type is str else value_type(env_value)
             except (ValueError, TypeError):
                 return default_value
-        
+
         # 2. 检查config.ini文件
         try:
             if self.config_parser.has_section(section) and self.config_parser.has_option(section, key):
                 config_value = self.config_parser.get(section, key)
-                try:
-                    return value_type(config_value)
-                except (ValueError, TypeError):
-                    return default_value
+                if config_value is not None and config_value.strip() != '':
+                    try:
+                        return value_type(config_value.strip()) if value_type is str else value_type(config_value)
+                    except (ValueError, TypeError):
+                        return default_value
         except (configparser.Error, UnicodeDecodeError):
             pass
-        
+
         # 3. 返回默认值
         return default_value
+
+    @staticmethod
+    def _parse_bool(value: Any, default: bool = False) -> bool:
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        text = str(value).strip().lower()
+        if text in ('true', '1', 'yes', 'on'):
+            return True
+        if text in ('false', '0', 'no', 'off'):
+            return False
+        return default
+
+    @staticmethod
+    def _parse_model_spec(raw_spec: str, default_provider: str) -> Optional[Dict[str, str]]:
+        if not raw_spec:
+            return None
+        cleaned = raw_spec.strip()
+        if not cleaned:
+            return None
+        if '::' in cleaned:
+            provider, model = cleaned.split('::', 1)
+            provider = provider.strip().lower()
+            model = model.strip()
+        else:
+            provider = default_provider.strip().lower()
+            model = cleaned
+        if not provider or not model:
+            return None
+        return {'provider': provider, 'model': model, 'spec': f'{provider}::{model}'}
+
+    def _parse_report_slots(
+        self,
+        raw_value: str,
+        default_provider: str,
+        active_providers: Dict[str, Dict[str, Any]]
+    ) -> List[List[Dict[str, str]]]:
+        """解析报告并行槽位配置：逗号分隔并行报告位，竖线(|)分隔单报告位内回退模型"""
+        if not raw_value:
+            return []
+
+        slots: List[List[Dict[str, str]]] = []
+        seen_primary_specs = set()
+
+        for raw_slot in re.split(r'[,\n]+', raw_value):
+            slot_text = raw_slot.strip()
+            if not slot_text:
+                continue
+
+            slot_candidates: List[Dict[str, str]] = []
+            seen_in_slot = set()
+            for candidate_text in slot_text.split('|'):
+                parsed = self._parse_model_spec(candidate_text, default_provider)
+                if not parsed:
+                    continue
+                spec = parsed['spec']
+                if spec in seen_in_slot:
+                    continue
+                if parsed['provider'] not in active_providers:
+                    logger.warning(
+                        f"[report_models] 跳过模型 {spec}：供应商 '{parsed['provider']}' 未启用或缺少 base_url/api_key"
+                    )
+                    continue
+                seen_in_slot.add(spec)
+                slot_candidates.append(parsed)
+
+            if not slot_candidates:
+                continue
+
+            primary_spec = slot_candidates[0]['spec']
+            if primary_spec in seen_primary_specs:
+                continue
+            seen_primary_specs.add(primary_spec)
+            slots.append(slot_candidates)
+
+        return slots
+
+    def _load_llm_providers(self) -> Dict[str, Dict[str, Any]]:
+        """加载并合并多供应商配置：config.ini < LLM_PROVIDERS_JSON < LLM_PROVIDER_<NAME>_*"""
+        providers: Dict[str, Dict[str, Any]] = {}
+
+        provider_prefix = 'llm.provider.'
+        for section in self.config_parser.sections():
+            if not section.lower().startswith(provider_prefix):
+                continue
+            provider_name = section[len(provider_prefix):].strip().lower()
+            if not provider_name:
+                continue
+            entry = providers.setdefault(provider_name, {
+                'name': provider_name,
+                'enabled': True,
+                'base_url': '',
+                'api_key': '',
+                'timeout': None,
+                'max_tokens': None,
+            })
+            if self.config_parser.has_option(section, 'enabled'):
+                entry['enabled'] = self._parse_bool(self.config_parser.get(section, 'enabled'), default=True)
+            if self.config_parser.has_option(section, 'base_url'):
+                base_url = self.config_parser.get(section, 'base_url').strip()
+                if base_url:
+                    entry['base_url'] = base_url
+            if self.config_parser.has_option(section, 'api_key'):
+                api_key = self.config_parser.get(section, 'api_key').strip()
+                if api_key:
+                    entry['api_key'] = api_key
+            if self.config_parser.has_option(section, 'timeout'):
+                raw_timeout = self.config_parser.get(section, 'timeout').strip()
+                if raw_timeout:
+                    try:
+                        entry['timeout'] = float(raw_timeout)
+                    except ValueError:
+                        pass
+            if self.config_parser.has_option(section, 'max_tokens'):
+                raw_max_tokens = self.config_parser.get(section, 'max_tokens').strip()
+                if raw_max_tokens:
+                    try:
+                        entry['max_tokens'] = int(raw_max_tokens)
+                    except ValueError:
+                        pass
+
+        providers_json_raw = os.getenv('LLM_PROVIDERS_JSON')
+        if providers_json_raw and providers_json_raw.strip():
+            try:
+                parsed_json = json.loads(providers_json_raw)
+                if not isinstance(parsed_json, dict):
+                    raise ValueError("LLM_PROVIDERS_JSON 顶层必须是 JSON 对象")
+                for raw_name, cfg in parsed_json.items():
+                    if not isinstance(cfg, dict):
+                        continue
+                    provider_name = str(raw_name).strip().lower()
+                    if not provider_name:
+                        continue
+                    entry = providers.setdefault(provider_name, {
+                        'name': provider_name,
+                        'enabled': True,
+                        'base_url': '',
+                        'api_key': '',
+                        'timeout': None,
+                        'max_tokens': None,
+                    })
+                    if 'enabled' in cfg and cfg['enabled'] is not None:
+                        entry['enabled'] = self._parse_bool(cfg['enabled'], default=entry['enabled'])
+                    if cfg.get('base_url'):
+                        entry['base_url'] = str(cfg['base_url']).strip()
+                    if cfg.get('api_key'):
+                        entry['api_key'] = str(cfg['api_key']).strip()
+                    if cfg.get('timeout') is not None and str(cfg['timeout']).strip() != '':
+                        try:
+                            entry['timeout'] = float(cfg['timeout'])
+                        except (ValueError, TypeError):
+                            pass
+                    if cfg.get('max_tokens') is not None and str(cfg['max_tokens']).strip() != '':
+                        try:
+                            entry['max_tokens'] = int(cfg['max_tokens'])
+                        except (ValueError, TypeError):
+                            pass
+            except (json.JSONDecodeError, ValueError) as e:
+                raise ValueError(f"环境变量 LLM_PROVIDERS_JSON 解析失败: {e}") from e
+
+        env_pattern = re.compile(r'^LLM_PROVIDER_([A-Z0-9_]+)_(API_KEY|BASE_URL|ENABLED|TIMEOUT|MAX_TOKENS)$')
+        for env_key, env_val in os.environ.items():
+            if env_val is None or env_val.strip() == '':
+                continue
+            match = env_pattern.match(env_key)
+            if not match:
+                continue
+            provider_name = match.group(1).lower()
+            field = match.group(2)
+            entry = providers.setdefault(provider_name, {
+                'name': provider_name,
+                'enabled': True,
+                'base_url': '',
+                'api_key': '',
+                'timeout': None,
+                'max_tokens': None,
+            })
+            val = env_val.strip()
+            if field == 'API_KEY':
+                entry['api_key'] = val
+            elif field == 'BASE_URL':
+                entry['base_url'] = val
+            elif field == 'ENABLED':
+                entry['enabled'] = self._parse_bool(val, default=entry['enabled'])
+            elif field == 'TIMEOUT':
+                try:
+                    entry['timeout'] = float(val)
+                except ValueError:
+                    pass
+            elif field == 'MAX_TOKENS':
+                try:
+                    entry['max_tokens'] = int(val)
+                except ValueError:
+                    pass
+
+        return providers
 
     def get_database_config(self) -> Dict[str, Any]:
         """获取数据库配置，优先级：环境变量 > config.ini > 默认值。"""
@@ -178,38 +371,43 @@ class Config:
         return targets
     
     def get_llm_config(self) -> Dict[str, Any]:
-        """获取LLM配置，支持逗号分隔的模型列表。"""
-        api_key = self._get_config_value('llm', 'openai_api_key', 'OPENAI_API_KEY', None)
-        base_url = self._get_config_value('llm', 'openai_base_url', 'OPENAI_BASE_URL', 'https://api.openai.com/v1')
-        max_content_length = self._get_config_value('llm', 'max_content_length', 'LLM_MAX_CONTENT_LENGTH', 380000, int)
-        max_tokens = self._get_config_value('llm', 'max_tokens', 'LLM_MAX_TOKENS', 20000, int)
+        """获取多供应商 LLM 配置，优先级：环境变量 > config.ini > 默认值。"""
+        all_providers = self._load_llm_providers()
+        active_providers = {
+            name: cfg
+            for name, cfg in all_providers.items()
+            if cfg.get('enabled', True) and cfg.get('base_url') and cfg.get('api_key')
+        }
 
-        models_raw = self._get_config_value('llm', 'openai_models', 'OPENAI_MODELS', '', str)
-        models = self._parse_comma_separated_list(models_raw)
+        if not active_providers:
+            raise ValueError(
+                "未找到任何可用的 LLM 供应商配置。"
+                "请通过环境变量 LLM_PROVIDERS_JSON（或 config.ini 中的 [llm.provider.<name>]）配置至少一个已启用的供应商。"
+            )
 
-        # 向后兼容旧配置
-        if not models:
-            legacy_priority = self._get_config_value('llm', 'priority_model', 'PRIORITY_MODEL', None)
-            legacy_primary = self._get_config_value('llm', 'openai_model', 'OPENAI_MODEL', 'gpt-3.5-turbo')
-            if legacy_priority:
-                models.append(legacy_priority)
-            if legacy_primary and legacy_primary not in models:
-                models.append(legacy_primary)
+        default_provider = self._get_config_value(
+            'llm', 'default_provider', 'LLM_DEFAULT_PROVIDER', next(iter(active_providers.keys())), str
+        ).lower()
 
-        if not models:
-            models.append('gpt-3.5-turbo')
+        models_raw = self._get_config_value('llm', 'report_models', 'LLM_REPORT_MODELS', '', str)
+        report_model_slots = self._parse_report_slots(models_raw, default_provider, active_providers)
+        slot_strings = [" | ".join(item['spec'] for item in slot) for slot in report_model_slots]
 
-        primary_model = models[0]
-        secondary_model = models[1] if len(models) > 1 else None
+        primary_model = slot_strings[0] if slot_strings else ''
+        secondary_model = slot_strings[1] if len(slot_strings) > 1 else None
 
         return {
-            'openai_api_key': api_key,
-            'openai_base_url': base_url,
-            'max_content_length': max_content_length,
-            'max_tokens': max_tokens,
-            'models': models,
+            'default_provider': default_provider,
+            'providers': active_providers,
+            'all_providers': all_providers,
+            'report_model_slots': report_model_slots,
+            'models': slot_strings,
+            'report_models': slot_strings,
             'openai_model': primary_model,
-            'priority_model': secondary_model
+            'priority_model': secondary_model,
+            'max_content_length': self._get_config_value('llm', 'max_content_length', 'LLM_MAX_CONTENT_LENGTH', 380000, int),
+            'max_tokens': self._get_config_value('llm', 'max_tokens', 'LLM_MAX_TOKENS', 20000, int),
+            'request_timeout': self._get_config_value('llm', 'request_timeout', 'LLM_REQUEST_TIMEOUT', 300, int),
         }
 
     def get_report_config(self) -> Dict[str, Any]:

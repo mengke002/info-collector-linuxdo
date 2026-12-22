@@ -52,11 +52,17 @@ class ReportGenerator:
         return [fallback_model] if fallback_model else []
 
     def _get_model_display_name(self, model_name: str) -> str:
-        """根据模型名称生成用于展示的友好名称（保留MoE激活参数、版本及日期）"""
+        """根据模型名称生成用于展示的友好名称（支持 provider::model 与 '|' 槽位格式，保留MoE激活参数、版本及日期）"""
         if not model_name:
             return 'LLM'
 
         name = model_name.strip()
+
+        # 0. 如果是 "A | B" 槽位串，取主模型展示；再剥离多供应商前缀 provider::
+        if '|' in name:
+            name = name.split('|', 1)[0].strip()
+        if '::' in name:
+            name = name.split('::', 1)[1].strip()
 
         # 1. 仅剥离厂商/组织前缀 (如 "deepseek-ai/"、"nvidia/" -> 保留右侧)
         if '/' in name:
