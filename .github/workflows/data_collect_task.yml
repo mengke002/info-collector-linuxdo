@@ -1,354 +1,354 @@
-name: Linux.do info collector
+name: Linux.do 信息采集与情报报告
 
 on:
   schedule:
-    # 每30分钟运行一次爬取任务，北京时间早7点到晚24点（UTC时间23:00-15:59）
+    # 每 30 分钟执行一次采集任务：北京时间 07:00 - 24:00（UTC: 23:00 - 15:59）
     - cron: '0,30 23 * * *'
     - cron: '0,30 0-15 * * *'
-    # 每日智能分析报告任务，北京时间早上9点和晚上8点半各一次（UTC时间1点和12点半）
+    # 每日智能情报报告：北京时间 09:00、20:30 各一次（UTC: 01:00、12:30）
     - cron: '0 1 * * *'
     - cron: '30 12 * * *'
-    # 每2天凌晨2点运行清理任务，北京时间凌晨2点（UTC前一天18点）
+    # 每 2 天执行一次数据清理：北京时间 02:00（UTC 前一日 18:00）
     - cron: '0 18 */2 * *'
   workflow_dispatch:
     inputs:
       task:
-        description: '任务类型'
+        description: '要手动执行的任务类型'
         required: true
         default: 'crawl'
         type: choice
         options:
-        - crawl
-        - cleanup
-        - stats
-        - analysis
-        - report
-        - full
+          - crawl
+          - cleanup
+          - stats
+          - analysis
+          - report
+          - full
       retention_days:
-        description: '数据保留天数（仅用于cleanup任务）'
+        description: '数据保留天数（仅 cleanup 任务生效）'
         required: false
         default: '120'
 
 jobs:
   crawl:
+    name: 数据采集-抓取论坛帖子
     runs-on: ubuntu-latest
     if: (github.event_name == 'schedule' && contains('0,30 23 * * *;0,30 0-15 * * *', github.event.schedule)) || (github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'crawl')
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Install crawler dependencies
-      run: |
-        pip install -r requirements-crawler.txt
-        
-    - name: Run crawler
-      run: python main.py --task crawl --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
-        TARGETS: ${{ secrets.TARGETS }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
-      
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
+
+      - name: 安装爬虫依赖
+        run: |
+          pip install -r requirements-crawler.txt
+
+      - name: 执行论坛数据采集任务
+        run: python main.py --task crawl --output json
+        env:
+          # 数据库与目标板块配置（必填）
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          TARGETS: ${{ secrets.TARGETS }}
+
+          # 爬虫与日志配置（可选，未设时使用代码默认值）
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+
   cleanup:
+    name: 数据维护-清理过期数据
     runs-on: ubuntu-latest
     if: (github.event_name == 'schedule' && github.event.schedule == '0 18 */2 * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'cleanup')
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies only
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Run cleanup
-      run: python main.py --task cleanup --retention-days ${{ github.event.inputs.retention_days || 180 }} --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
-        TARGETS: ${{ secrets.TARGETS }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
-      
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
+
+      - name: 执行数据清理任务
+        run: python main.py --task cleanup --retention-days ${{ github.event.inputs.retention_days || 180 }} --output json
+        env:
+          # 数据库与目标板块配置
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          TARGETS: ${{ secrets.TARGETS }}
+
+          # 可选配置
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+
   stats:
+    name: 数据维护-统计数据库状态
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'stats'
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies only
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Get stats
-      run: python main.py --task stats --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
-        TARGETS: ${{ secrets.TARGETS }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
-      
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
+
+      - name: 获取数据库统计信息
+        run: python main.py --task stats --output json
+        env:
+          # 数据库与目标板块配置
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          TARGETS: ${{ secrets.TARGETS }}
+
+          # 可选配置
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+
   analysis:
+    name: 数据分析-定时热度分析
     runs-on: ubuntu-latest
     needs: crawl
     if: github.event_name == 'schedule' && contains('0,30 23 * * *;0,30 0-15 * * *', github.event.schedule)
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies only
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Run hotness analysis
-      run: python main.py --task analysis --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
-        TARGETS: ${{ secrets.TARGETS }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
-      
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
+
+      - name: 执行帖子热度分析
+        run: python main.py --task analysis --output json
+        env:
+          # 数据库与目标板块配置
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          TARGETS: ${{ secrets.TARGETS }}
+
+          # 可选配置
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+
   manual-analysis:
+    name: 数据分析-手动热度分析
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'analysis'
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies only
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Run hotness analysis
-      run: python main.py --task analysis --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
-        TARGETS: ${{ secrets.TARGETS }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
-      
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
+
+      - name: 执行帖子热度分析
+        run: python main.py --task analysis --output json
+        env:
+          # 数据库与目标板块配置
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          TARGETS: ${{ secrets.TARGETS }}
+
+          # 可选配置
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+
   full:
+    name: 全量运维-完整维护流程
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'full'
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Install crawler dependencies
-      run: |
-        pip install -r requirements-crawler.txt
-        
-    - name: Run full maintenance
-      run: python main.py --task full --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        TARGETS: ${{ secrets.TARGETS }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
+
+      - name: 安装爬虫依赖
+        run: |
+          pip install -r requirements-crawler.txt
+
+      - name: 执行完整运维流程
+        run: python main.py --task full --output json
+        env:
+          # 数据库与目标板块配置
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          TARGETS: ${{ secrets.TARGETS }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+
+          # 爬虫与日志配置（可选）
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: ${{ secrets.LOGGING_LOG_LEVEL }}
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
 
   report:
+    name: 报告生成-双轨制情报分析报告
     runs-on: ubuntu-latest
     if: (github.event_name == 'schedule' && (github.event.schedule == '0 1 * * *' || github.event.schedule == '30 12 * * *')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'report')
-    
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
-        
-    - name: Install base dependencies only
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-base.txt
-        
-    - name: Run dual-track intelligent analysis report
-      run: python main.py --task report --output json
-      env:
-        # --- Required Secrets ---
-        DB_HOST: ${{ secrets.DB_HOST }}
-        DB_USER: ${{ secrets.DB_USER }}
-        DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        DB_NAME: ${{ secrets.DB_NAME }}
-        DB_PORT: ${{ secrets.DB_PORT }}
-        DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
-        TARGETS: ${{ secrets.TARGETS }}
+      - name: 检出代码
+        uses: actions/checkout@v4
 
-        # --- LLM 多供应商配置（支持 Variables 或 Secrets） ---
-        LLM_PROVIDERS_JSON: ${{ secrets.LLM_PROVIDERS_JSON }}
-        LLM_DEFAULT_PROVIDER: ${{ vars.LLM_DEFAULT_PROVIDER || secrets.LLM_DEFAULT_PROVIDER }}
-        LLM_REPORT_MODELS: ${{ vars.LLM_REPORT_MODELS || secrets.LLM_REPORT_MODELS }}
-        LLM_MAX_CONTENT_LENGTH: ${{ vars.LLM_MAX_CONTENT_LENGTH || secrets.LLM_MAX_CONTENT_LENGTH }}
-        LLM_MAX_TOKENS: ${{ vars.LLM_MAX_TOKENS || secrets.LLM_MAX_TOKENS }}
-        LLM_REQUEST_TIMEOUT: ${{ vars.LLM_REQUEST_TIMEOUT || secrets.LLM_REQUEST_TIMEOUT || '300' }}
-        REPORT_TOP_TOPICS: ${{ vars.REPORT_TOP_TOPICS || secrets.REPORT_TOP_TOPICS }}
+      - name: 设置 Python 3.12 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
 
-        # --- Notion Integration (optional) ---
-        NOTION_INTEGRATION_TOKEN: ${{ secrets.NOTION_INTEGRATION_TOKEN }}
-        NOTION_PARENT_PAGE_ID: ${{ secrets.NOTION_PARENT_PAGE_ID }}
+      - name: 安装基础依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-base.txt
 
-        # --- Optional Secrets (with defaults in code) ---
-        CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
-        CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
-        CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
-        CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
-        CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
-        CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
-        CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
-        CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
-        DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
-        LOGGING_LOG_LEVEL: INFO
-        LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
+      - name: 执行双轨制情报分析报告任务
+        run: python main.py --task report --output json
+        env:
+          # 数据库与目标板块配置
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_SSL_MODE: ${{ secrets.DB_SSL_MODE }}
+          TARGETS: ${{ secrets.TARGETS }}
+
+          # LLM 多供应商配置（支持 Variables 或 Secrets）
+          LLM_PROVIDERS_JSON: ${{ secrets.LLM_PROVIDERS_JSON }}
+          LLM_DEFAULT_PROVIDER: ${{ vars.LLM_DEFAULT_PROVIDER || secrets.LLM_DEFAULT_PROVIDER }}
+          LLM_REPORT_MODELS: ${{ vars.LLM_REPORT_MODELS || secrets.LLM_REPORT_MODELS }}
+          LLM_MAX_CONTENT_LENGTH: ${{ vars.LLM_MAX_CONTENT_LENGTH || secrets.LLM_MAX_CONTENT_LENGTH }}
+          LLM_MAX_TOKENS: ${{ vars.LLM_MAX_TOKENS || secrets.LLM_MAX_TOKENS }}
+          LLM_REQUEST_TIMEOUT: ${{ vars.LLM_REQUEST_TIMEOUT || secrets.LLM_REQUEST_TIMEOUT || '300' }}
+          REPORT_TOP_TOPICS: ${{ vars.REPORT_TOP_TOPICS || secrets.REPORT_TOP_TOPICS }}
+
+          # Notion 集成配置（可选）
+          NOTION_INTEGRATION_TOKEN: ${{ secrets.NOTION_INTEGRATION_TOKEN }}
+          NOTION_PARENT_PAGE_ID: ${{ secrets.NOTION_PARENT_PAGE_ID }}
+
+          # 爬虫与日志配置（可选）
+          CRAWLER_PROXY: ${{ secrets.CRAWLER_PROXY }}
+          CRAWLER_SCAN_PAGES: ${{ secrets.CRAWLER_SCAN_PAGES }}
+          CRAWLER_DELAY_SECONDS: ${{ secrets.CRAWLER_DELAY_SECONDS }}
+          CRAWLER_MAX_RETRIES: ${{ secrets.CRAWLER_MAX_RETRIES }}
+          CRAWLER_TIMEOUT_SECONDS: ${{ secrets.CRAWLER_TIMEOUT_SECONDS }}
+          CRAWLER_MAX_CONCURRENT_BOARDS: ${{ secrets.CRAWLER_MAX_CONCURRENT_BOARDS }}
+          CRAWLER_MAX_CONCURRENT_PAGES: ${{ secrets.CRAWLER_MAX_CONCURRENT_PAGES }}
+          CRAWLER_MAX_CONCURRENT_DETAILS: ${{ secrets.CRAWLER_MAX_CONCURRENT_DETAILS }}
+          DATA_RETENTION_DAYS: ${{ secrets.DATA_RETENTION_DAYS }}
+          LOGGING_LOG_LEVEL: INFO
+          LOGGING_LOG_FILE: ${{ secrets.LOGGING_LOG_FILE }}
