@@ -43,7 +43,10 @@ class LLMClient:
             )
 
         if not self.clients:
-            raise ValueError("未初始化任何可用的 LLM 供应商客户端")
+            raise ValueError(
+                "未找到任何可用的 LLM 供应商配置。"
+                "请通过环境变量 LLM_PROVIDERS_JSON（或 config.ini 中的 [llm.provider.<name>]）配置至少一个已启用的供应商。"
+            )
 
         self.logger.info(
             f"LLM多供应商客户端初始化成功 - Providers: {list(self.clients.keys())}, "

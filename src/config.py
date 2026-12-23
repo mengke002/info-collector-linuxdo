@@ -371,7 +371,10 @@ class Config:
         return targets
     
     def get_llm_config(self) -> Dict[str, Any]:
-        """获取多供应商 LLM 配置，优先级：环境变量 > config.ini > 默认值。"""
+        """获取多供应商 LLM 配置，优先级：环境变量 > config.ini > 默认值。
+        注意：crawl/cleanup/stats/analysis 等非 LLM 任务导入模块时会读取 max_content_length 等基础配置，
+        因此未配置供应商时不在此处抛异常，统一交由 LLMClient 初始化时校验。
+        """
         all_providers = self._load_llm_providers()
         active_providers = {
             name: cfg
@@ -379,18 +382,17 @@ class Config:
             if cfg.get('enabled', True) and cfg.get('base_url') and cfg.get('api_key')
         }
 
-        if not active_providers:
-            raise ValueError(
-                "未找到任何可用的 LLM 供应商配置。"
-                "请通过环境变量 LLM_PROVIDERS_JSON（或 config.ini 中的 [llm.provider.<name>]）配置至少一个已启用的供应商。"
-            )
-
+        fallback_provider = next(iter(active_providers.keys())) if active_providers else ''
         default_provider = self._get_config_value(
-            'llm', 'default_provider', 'LLM_DEFAULT_PROVIDER', next(iter(active_providers.keys())), str
+            'llm', 'default_provider', 'LLM_DEFAULT_PROVIDER', fallback_provider, str
         ).lower()
 
         models_raw = self._get_config_value('llm', 'report_models', 'LLM_REPORT_MODELS', '', str)
-        report_model_slots = self._parse_report_slots(models_raw, default_provider, active_providers)
+        report_model_slots = (
+            self._parse_report_slots(models_raw, default_provider, active_providers)
+            if active_providers
+            else []
+        )
         slot_strings = [" | ".join(item['spec'] for item in slot) for slot in report_model_slots]
 
         primary_model = slot_strings[0] if slot_strings else ''
